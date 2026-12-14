@@ -1,4 +1,4 @@
-package handler_test
+package handler
 
 import (
 	"io"
@@ -7,32 +7,41 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DanilKichai/murl/internal/handler"
 	"github.com/DanilKichai/murl/internal/model"
-	"github.com/DanilKichai/murl/internal/repository"
-	"github.com/DanilKichai/murl/internal/service"
 	"github.com/go-openapi/testify/assert"
 	"github.com/go-openapi/testify/require"
 )
 
-func TestHandler_Register(t *testing.T) {
+func TestRegister(t *testing.T) {
 	tests := []struct {
-		name   string
-		record model.Record
+		name           string
+		inputBody      string
+		setupMock      func(m *MockService) // замените MockService на имя из mocks_test.go
+		expectedStatus int
+		expectedBody   string
 	}{
 		{
-			name: "register some URL",
-			record: model.Record{
-				URL: "https://www.google.com/",
+			name:      "register some URL",
+			inputBody: "https://www.google.com/",
+			setupMock: func(m *MockService) {
+				m.EXPECT().
+					Register(model.Record{URL: "https://www.google.com/"}).
+					Return(model.Record{ID: "abc12345", URL: "https://www.google.com/"}, nil).
+					Once()
 			},
+			expectedStatus: http.StatusCreated,
+			expectedBody:   "http://localhost:8080/abc12345",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			hnd := handler.NewHandler(service.NewService(repository.NewInMemory()))
+			mockSvc := NewMockService(t)
+			tt.setupMock(mockSvc)
 
-			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tt.record.URL))
+			hnd := NewHandler(mockSvc)
+
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tt.inputBody))
 			rec := httptest.NewRecorder()
 
 			hnd.Register(rec, req)
@@ -40,13 +49,15 @@ func TestHandler_Register(t *testing.T) {
 			res := rec.Result()
 			defer res.Body.Close()
 
-			assert.Equal(t, res.StatusCode, http.StatusCreated)
-			assert.Equal(t, res.Header.Get("Content-Type"), "text/plain")
+			assert.Equal(t, tt.expectedStatus, res.StatusCode)
 
-			body, err := io.ReadAll(res.Body)
-			require.Nil(t, err)
+			if tt.expectedStatus == http.StatusCreated {
+				assert.Equal(t, "text/plain", res.Header.Get("Content-Type"))
 
-			assert.NotEmpty(t, strings.TrimSpace(string(body)))
+				body, err := io.ReadAll(res.Body)
+				require.NoError(t, err)
+				assert.Equal(t, tt.expectedBody, string(body))
+			}
 		})
 	}
 }
